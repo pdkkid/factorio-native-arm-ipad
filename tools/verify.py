@@ -23,7 +23,7 @@ def main():
     parser.add_argument('--benchmark-log',type=Path,help='Optional log from your own 120-tick probe benchmark')
     args=parser.parse_args()
     original=DEFAULT_APP/'Contents/MacOS/factorio'
-    require(hashlib.sha256(original.read_bytes()).hexdigest()==SUPPORTED_SHA256,'Original installation changed')
+    require(hashlib.sha256(original.read_bytes()).hexdigest() in SUPPORTED_SHA256,'Original installation changed')
     source=MachO(original)
     report={}
     for sdk,folder,platform in [('iphoneos','build/iphoneos/FactorioProbe.app',2),('iphonesimulator','build/FactorioProbe.app',7)]:
@@ -70,7 +70,7 @@ def main():
         require(match and match.group(1)=='2892897386','Probe-map simulation checksum differs or is missing')
         require('Performed 120 updates' in log and 'Goodbye' in log,'Incomplete benchmark')
         report['simulation']=dict(ticks=120,checksum=match.group(1),scope='64x64 probe map only')
-    report['source_sha256']=SUPPORTED_SHA256
+    report['source_sha256']=hashlib.sha256(original.read_bytes()).hexdigest()
     signed_app=args.signed_app
     if signed_app:
         import plistlib

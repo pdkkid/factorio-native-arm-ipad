@@ -14,6 +14,16 @@ bool SteamAPI_Init(void) {
     return false;
 }
 
+// Steamworks 1.58+ init used by Factorio 2.1: report k_ESteamAPIInitResult_NoSteamClient.
+int SteamInternal_SteamAPI_Init(const char *versions, char *message) {
+    fprintf(stderr, "FACTORIO_PROBE: Steam initialization unavailable\n");
+    if (message) snprintf(message, 1024, "Steam is not available on iOS");
+    return 2;
+}
+
+// macOS accessibility zoom, polled by GlobalContext::nextEvent in 2.1. iOS has no equivalent query.
+unsigned char UAZoomEnabled(void) { return 0; }
+
 // OpenCL extension cl_khr_icd: no OpenCL platforms are available on iPadOS.
 int32_t clGetPlatformIDs(uint32_t capacity, void **platforms, uint32_t *count) {
     if (count) *count = 0;

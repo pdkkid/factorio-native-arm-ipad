@@ -1,16 +1,19 @@
 #!/usr/bin/env python3
 """Build the local ARM64 iPadOS port from an owned macOS Factorio installation."""
 import argparse
+import time
+import os
 import json
 import plistlib
 import subprocess
 import shutil
 import hashlib
 from pathlib import Path
-from audit import ROOT, DEFAULT_APP, mobile_path, sdk_path, audit as generate_audit
+from audit import ROOT, DEFAULT_APP, mobile_path, sdk_path, sdk_exports, audit as generate_audit
 from config import DEFAULT_BUNDLE_ID, SUPPORTED_SHA256, validate_source
 from macho import MachO
 from entrypoint import inject_entry
+from prepare_sdl import VERSION as SDL_VERSION
 
 
 def build_shim(app, uikit=False, sdk='iphonesimulator'):
@@ -18,11 +21,14 @@ def build_shim(app, uikit=False, sdk='iphonesimulator'):
     directory = ROOT/'build'/('generated-'+sdk)
     directory.mkdir(parents=True, exist_ok=True)
     missing = {s['name'] for lib in audit['libraries'] for s in lib['missing']}
-    # nan is provided by libSystem on iOS; macOS happens to bind it to CoreServices.
-    missing.discard('_nan')
+    # macOS binds some libm symbols (nan, modff, fesetenv...) to CoreServices; on iOS libSystem has
+    # them and the shim reexports libSystem, so use the real functions instead of traps.
+    missing -= sdk_exports(sdk_path(sdk), '/usr/lib/libSystem.B.dylib')
     missing.discard('_clGetPlatformIDs')
     missing.discard('_SteamAPI_RestartAppIfNecessary')
     missing.discard('_SteamAPI_Init')
+    missing.discard('_SteamInternal_SteamAPI_Init')
+    missing.discard('_UAZoomEnabled')
     classes = sorted({s.split('$_')[1] for s in missing if s.startswith('_OBJC_')})
     classes = [c for c in classes if c not in ('NSColorSpace','NSBitmapImageRep')]
     lines = ['#import <Foundation/Foundation.h>', '#include <stdio.h>', '#include <stdlib.h>', '#include <execinfo.h>',
@@ -60,14 +66,15 @@ def build_shim(app, uikit=False, sdk='iphonesimulator'):
     if uikit:
         main_offset = next(s['address'] for s in audit['entrypoints'] if s['name']=='_main') - 0x100000000
         command += [str(ROOT/'probe/UIKitEntry.m'),str(ROOT/'probe/MetalCompat.m'),
-                    str(ROOT/'probe/TouchControls.m'),'-I'+str(ROOT/'build/vendor/SDL-release-2.30.9/include'),
+                    str(ROOT/'probe/TouchControls.m'),'-I'+str(ROOT/f'build/vendor/SDL-release-{SDL_VERSION}/include'),
                     f'-DORIGINAL_MAIN_OFFSET={main_offset}','-framework','UIKit']
-        sdl = frameworks/'libSDL2.dylib'
+        sdl = frameworks/'libSDL3.dylib'
         sdl_build='sdl-simulator' if sdk=='iphonesimulator' else 'sdl-iphoneos'
-        shutil.copyfile(ROOT/'build'/sdl_build/'libSDL2-2.0.0.dylib',sdl)
-        subprocess.run(['install_name_tool','-id','@executable_path/Frameworks/libSDL2.dylib',str(sdl)],check=True)
-        rename_objc_classes(sdl, {'SDL_RumbleMotor':'FPI_RumbleMotor','SDL_RumbleContext':'FPI_RumbleContext',
-                                'SDL_VideoData':'FPI_VideoData','SDL_WindowData':'FPI_WindowData'})
+        shutil.copyfile(ROOT/'build'/sdl_build/'libSDL3.0.dylib',sdl)
+        subprocess.run(['install_name_tool','-id','@executable_path/Frameworks/libSDL3.dylib',str(sdl)],check=True)
+        # The game statically contains macOS SDL; rename every Objective-C class both images define.
+        shared = objc_class_names(sdl) & objc_class_names(Path(audit['source']))
+        rename_objc_classes(sdl, {name: 'FPI'+name[3:] for name in shared if name.startswith('SDL')})
         subprocess.run(['codesign','--force','--sign','-',str(sdl)],check=True,capture_output=True)
         command += ['-Wl,-reexport_library,'+str(sdl)]
     for lib in audit['libraries']:
@@ -94,6 +101,11 @@ def build_shim(app, uikit=False, sdk='iphonesimulator'):
         subprocess.run(['codesign','--force','--sign','-',str(target)],check=True, capture_output=True)
         replacements[lib['original']] = install
     return replacements
+
+def objc_class_names(path):
+    m = MachO(path)
+    section = next(s for s in m.sections if s['name']=='__objc_classname')
+    return set(bytes(m.data[section['offset']:section['offset']+section['size']]).decode().split('\0')) - {''}
 
 def rename_objc_classes(path, replacements):
     m = MachO(path)
@@ -128,27 +140,48 @@ def main():
     app = ROOT/('build/FactorioProbe.app' if args.sdk=='iphonesimulator' else 'build/iphoneos/FactorioProbe.app')
     app.mkdir(parents=True, exist_ok=True)
     binary = args.app/'Contents/MacOS/factorio'
-    if hashlib.sha256(binary.read_bytes()).hexdigest()!=SUPPORTED_SHA256:
-        raise ValueError('Unrecognized Factorio binary: this patch set is pinned to the audited 2.0.77 build')
+    if hashlib.sha256(binary.read_bytes()).hexdigest() not in SUPPORTED_SHA256:
+        raise ValueError('Unrecognized Factorio binary: this patch set is pinned to audited builds')
     macho = MachO(binary)
     replacements = {lib: mobile_path(lib) for lib in macho.libraries}
     if args.shim or args.uikit:
         replacements.update(build_shim(app,args.uikit,args.sdk))
-    macho.retarget(app/'FactorioProbe', 7 if args.sdk=='iphonesimulator' else 2, replacements)
+    sdk_version = subprocess.check_output(['xcrun','--sdk',args.sdk,'--show-sdk-version'],text=True).strip().split('.')
+    macho.retarget(app/'FactorioProbe', 7 if args.sdk=='iphonesimulator' else 2, replacements,
+                   (int(sdk_version[0]), int(sdk_version[1]) if len(sdk_version)>1 else 0))
     if args.uikit:
-        entry = inject_entry(app/'FactorioProbe',app/'Frameworks/libSDL2.dylib',args.simulator_metal)
+        entry = inject_entry(app/'FactorioProbe',app/'Frameworks/libSDL3.dylib',args.simulator_metal)
         (ROOT/f'reports/entrypoint-patch-{args.sdk}.json').write_text(json.dumps(entry,indent=2)+'\n')
     info = dict(CFBundleExecutable='FactorioProbe', CFBundleIdentifier=args.bundle_id,
                 CFBundleName='Factorio Loader Probe', CFBundleDisplayName='Factorio Probe',
-                CFBundlePackageType='APPL', CFBundleVersion='1', CFBundleShortVersionString='0.1',
+                CFBundlePackageType='APPL', CFBundleVersion=time.strftime('%Y%m%d%H%M'), CFBundleShortVersionString='0.1',
                 CFBundleSupportedPlatforms=['iPhoneSimulator' if args.sdk=='iphonesimulator' else 'iPhoneOS'], MinimumOSVersion='26.0',
-                UIDeviceFamily=[2], LSRequiresIPhoneOS=True, UILaunchScreen={})
+                UIDeviceFamily=[1,2], LSRequiresIPhoneOS=True, UILaunchScreen={})
     if args.uikit:
-        info['UISupportedInterfaceOrientations'] = ['UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight']
+        # All orientations and no UIRequiresFullScreen: otherwise iOS letterboxes the app on new screen shapes (foldables).
+        info['UISupportedInterfaceOrientations'] = ['UIInterfaceOrientationLandscapeLeft','UIInterfaceOrientationLandscapeRight',
+                                                    'UIInterfaceOrientationPortrait','UIInterfaceOrientationPortraitUpsideDown']
         info['UIApplicationSupportsIndirectInputEvents'] = True
         info['UIStatusBarHidden'] = True
         info['UIViewControllerBasedStatusBarAppearance'] = False
-        info['UIRequiresFullScreen'] = True
+        # Declare controller support so iOS routes gamepads to the app as a game.
+        info['GCSupportsControllerUserInteraction'] = True
+        info['GCSupportedGameControllers'] = [dict(ProfileName='ExtendedGamepad')]
+        # Saves and logs visible in the Files app.
+        info['UIFileSharingEnabled'] = True
+        info['LSSupportsOpeningDocumentsInPlace'] = True
+        # Show the iCloud container as "Factorio" in iCloud Drive (entitlements: FactorioProbe.entitlements).
+        info['NSUbiquitousContainers'] = {f'iCloud.{args.bundle_id}': dict(NSUbiquitousContainerIsDocumentScopePublic=True,
+                                          NSUbiquitousContainerName='Factorio', NSUbiquitousContainerSupportedFolderLevels='Any')}
+        if os.environ.get('FACTORIO_LOG_UPLOAD_URL'):
+            info['FPLogUploadURL'] = os.environ['FACTORIO_LOG_UPLOAD_URL']
+    icon = args.app/'Contents/data/core/graphics/factorio.icon'  # Icon Composer icon shipped with 2.1
+    if args.uikit and icon.exists():
+        partial = ROOT/'build'/f'icon-{args.sdk}.plist'
+        subprocess.run(['xcrun','actool','--compile',str(app),'--platform',args.sdk,'--minimum-deployment-target','26.0',
+                        '--target-device','iphone','--target-device','ipad','--app-icon','factorio',
+                        '--output-partial-info-plist',str(partial),str(icon)],check=True,capture_output=True)
+        info.update(plistlib.loads(partial.read_bytes()))
     (app/'Info.plist').write_bytes(plistlib.dumps(info))
     if args.bundle_data and not (app/'data/base/info.json').exists():
         try:

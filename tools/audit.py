@@ -24,6 +24,10 @@ def sdk_path(sdk):
 def mobile_path(path):
     return re.sub(r'/Versions/[^/]+/', '/', path)
 
+def ios_target(target):
+    # iOS 27 SDKs list only arm64e / arm64e.x1 targets; plain arm64 links against them.
+    return target.split('-',1)[0].startswith('arm64') and target.split('-',1)[1:] in (['ios'],['ios-simulator'])
+
 def sdk_exports(sdk, install_name, seen=None):
     seen = set() if seen is None else seen
     if install_name in seen:
@@ -40,7 +44,7 @@ def sdk_exports(sdk, install_name, seen=None):
         for group in doc.get('exports', []) + doc.get('reexports', []):
             targets = group.get('targets', [])
             # Exclude macCatalyst and other platforms from SDK symbol availability.
-            if targets and not any(t in ('arm64-ios', 'arm64-ios-simulator') for t in targets):
+            if targets and not any(ios_target(t) for t in targets):
                 continue
             result.update(group.get('symbols', []))
             result.update(group.get('weak-symbols', []))
@@ -52,7 +56,7 @@ def sdk_exports(sdk, install_name, seen=None):
             for name in group.get('objc-eh-types', []):
                 result.add('_OBJC_EHTYPE_$_'+name)
         for group in doc.get('reexported-libraries', []):
-            if not any(t in ('arm64-ios','arm64-ios-simulator') for t in group.get('targets', ['arm64-ios'])):
+            if not any(ios_target(t) for t in group.get('targets', ['arm64-ios'])):
                 continue
             for library in group['libraries']:
                 result.update(sdk_exports(sdk, library, seen))

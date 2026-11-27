@@ -10,7 +10,9 @@ DEFAULT_APP = Path(os.environ.get('FACTORIO_APP') or SETTINGS.get('factorio_app'
                    Path.home() / 'Library/Application Support/Steam/steamapps/common/Factorio/factorio.app').expanduser()
 CMAKE = os.environ.get('FACTORIO_CMAKE') or SETTINGS.get('cmake') or 'cmake'
 DEFAULT_BUNDLE_ID = 'local.factorio.loaderprobe'
-SUPPORTED_SHA256 = '00b014d78df07e05ab1cee853904c8f7b3814ca652c043461a9d49fbad46cdf6'
+# 2.1.25 build 88022 (macOS Steam). It embeds SDL 3.4.18, which tools/prepare_sdl.py rebuilds for iOS.
+# The SDL2-based 2.0.77 build needs the upstream repository instead.
+SUPPORTED_SHA256 = {'ce17e29ca6a6431f0af0e9275058e3215219379e08e1f089de04c9ebe098a63a'}
 
 def validate_source(app):
     import hashlib
@@ -18,9 +20,9 @@ def validate_source(app):
     if not binary.is_file():
         raise ValueError(f'Factorio executable not found: {binary}. Run tools/setup.py --app /path/to/factorio.app')
     digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    if digest != SUPPORTED_SHA256:
+    if digest not in SUPPORTED_SHA256:
         raise ValueError(f'Unsupported Factorio executable SHA-256: {digest}\n'
-                         f'Required: {SUPPORTED_SHA256} (2.0.77, build 84539, macOS Steam universal binary).\n'
+                         f'Supported: {sorted(SUPPORTED_SHA256)} (2.1.25 build 88022, macOS Steam universal binary).\n'
                          'Do not bypass this check: the patches are specific to this executable.')
     for relative in ('Contents/Info.plist', 'Contents/data/base/info.json', 'Contents/data/core/info.json'):
         if not (app / relative).is_file():

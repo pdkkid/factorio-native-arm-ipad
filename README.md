@@ -1,308 +1,275 @@
-# Factorio on iPad — experimental local port
+# Factorio on iPhone and iPad — experimental local port
 
-This repository builds a development-signed iPad app from **your own macOS
-installation of Factorio**. Game simulation, graphics, audio, and saves then run
-locally on the iPad. Playing requires no Mac or streaming connection; the Mac is
-needed to build, install, and later renew the app's signing profile.
+This fork builds a development-signed **iPhone and iPad** app from **your own
+macOS Steam installation of Factorio 2.1**. Simulation, graphics, audio and saves
+run locally on the device; a Mac is only needed to build, install and renew the
+signing profile.
 
-The repository includes porting code, touch controls, Xcode projects, and build
-tools. **Factorio itself, game assets, prebuilt apps, certificates, and saved games
-are not included.** This is not an official client from Wube Software.
+It extends [the original iPad port](https://github.com/github-e51/factorio-native-arm-ipad)
+(Factorio 2.0.77, SDL2) with:
+
+- **Factorio 2.1.25 support**: SDL3 3.4.18 rebuilt for iOS, the new Steamworks
+  init, and other platform calls 2.1 introduced
+- **iPhone support**, including full-screen layout on the **iPhone Duo** inner display
+  and folding/unfolding (any orientation)
+- **Space Age-sized loads on phone memory**: texture compression on by default plus
+  the increased-memory-limit entitlement
+- **iCloud Drive saves**, visible in Files → iCloud Drive → Factorio
+- **Game controllers** (DualShock/DualSense, Xbox, Switch Pro, MFi)
+- **Over-the-air install** over Wi-Fi or Tailscale, plus optional remote log upload
+- The Factorio app icon, taken from your installation
+
+**Factorio, its assets, prebuilt apps, certificates and saves are not included.**
+This is not an official client from Wube Software.
 
 ## Requirements and tested configuration
 
 | Component | Requirement / tested configuration |
 |---|---|
-| Mac | Apple Silicon; run Terminal natively as ARM64, not through Rosetta |
-| Xcode | Full Xcode installation with iOS SDK 26 or newer; tested: Xcode 26.3, SDK 26.2 |
-| Python | 3.12 or newer; tested: 3.14 |
-| CMake | Available in Terminal; setup saves its path for Xcode |
-| iPad | iPadOS 26 or newer; graphics tested on an 11-inch iPad Pro **M1**, iPadOS 26.6.1 |
-| Signing | Your own Apple Account in Xcode, a development team, and a paired iPad |
-| Game | **Factorio 2.0.77, build 84539, macOS Steam, unmodified universal executable** |
+| Mac | Apple Silicon, Terminal running natively (not Rosetta) |
+| Xcode | Full Xcode with iOS SDK **27.1 or newer** (needed for full screen on iPhone Duo); tested: Xcode 27.2, SDK 27.2 |
+| Python | 3.12 or newer; tested 3.13 |
+| CMake | In `PATH`; setup saves its absolute path for Xcode |
+| Device | iOS 26 or newer with a GPU that reports BC texture support; tested: **iPhone Duo** (iPhone19,4, A20 Pro) |
+| Apple account | **Paid Apple Developer Program** membership: iCloud and the increased memory limit are not available to free Personal Teams |
+| Game | **Factorio 2.1.25, build 88022, macOS Steam, unmodified universal executable** |
 
-Other iPads and newer SDKs have not automatically been verified. The original
-Metal renderer requires suitable BC texture support, among other capabilities.
-The simulator cannot replace device testing: the tested simulator fails during
-graphical startup on the BC3_RGBA pixel format. Small game simulation tests
-already run there.
+The executable `factorio.app/Contents/MacOS/factorio` must have this SHA-256:
 
-On the M1 iPad, testing covered the menu, tutorial, movement, inventory, mining
-trees, text input, saving, and loading a saved game. Audio was confirmed on the
-device. English on-screen controls and a visible touch cursor are included.
-Physical keyboard and mouse support is connected through SDL but has not yet been
-tested with real hardware. Large factories, the full range of building actions,
-and long-term stability remain unverified. See [Architecture and limitations](docs/ARCHITECTURE.md).
+```text
+ce17e29ca6a6431f0af0e9275058e3215219379e08e1f089de04c9ebe098a63a
+```
 
-## 1. Prepare the repository and tools
+**Do not remove the hash check**: the patches are specific to this executable.
+A Steam update changes the hash; a new version needs a new analysis. For 2.0.77,
+use the upstream repository.
 
-Clone the repository, or download and extract its ZIP. In Terminal, change to the
-folder containing this README and `FactorioProbe.xcodeproj`.
-Run all commands below from that folder.
-
-Open Xcode once, complete its setup, and install the iOS platform support.
-Check your tools:
+## 1. Prepare the Mac
 
 ```sh
 xcodebuild -version
-xcrun --sdk iphoneos --show-sdk-version
-python3 --version
+xcrun --sdk iphoneos --show-sdk-version   # 27.1 or newer
+python3 --version                         # 3.12 or newer
 cmake --version
 ```
 
-If `xcodebuild` points only to Command Line Tools, select the full Xcode
-installation under **Xcode → Settings → Locations → Command Line Tools**.
-If you already use Homebrew, you can install Python and CMake with:
+With Homebrew: `brew install python cmake`. If `xcodebuild` points at the Command
+Line Tools, select the full Xcode under **Xcode → Settings → Locations**.
 
-```sh
-brew install python cmake
-```
-
-The first build needs an internet connection to download PyYAML, SDL, and, if
-necessary, Apple signing profiles. SDL 2.30.9 is downloaded automatically from
-the official SDL repository and checked against a pinned SHA-256 hash.
-
-## 2. Select your own Factorio app
-
-You need a complete installation of the supported macOS game version. Its
-executable must have this exact SHA-256 hash:
-
-```text
-00b014d78df07e05ab1cee853904c8f7b3814ca652c043461a9d49fbad46cdf6
-```
-
-The hash applies to `factorio.app/Contents/MacOS/factorio`, not the app directory
-or just its ARM64 slice. The version number alone is insufficient: other
-distributions or executables that have been re-signed may differ.
-A dSYM file is not required for this build; the necessary symbols are read from
-the verified executable.
-
-For the standard Steam installation, run:
+Clone this repository, change into it, and run setup (standard Steam location):
 
 ```sh
 python3 tools/setup.py
+# or: python3 tools/setup.py --app "/path/to/factorio.app"
 ```
 
-For a different installation location:
+Setup checks the hash and tools, creates `.venv`, installs PyYAML and writes local
+paths to the git-ignored `.local-config.json`. The first build downloads SDL
+3.4.18 and checks it against a pinned SHA-256.
 
-```sh
-python3 tools/setup.py --app "/path/to/your/factorio.app"
-```
+## 2. Prepare the device
 
-Setup checks the original hash and tools, creates `.venv`, installs the pinned
-Python dependency, and writes local paths to `.local-config.json`.
-That file is excluded by `.gitignore`. See also
-[`local-config.example.json`](local-config.example.json).
+1. Sign in under **Xcode → Settings → Accounts** with your developer account.
+2. Enable **Settings → Privacy & Security → Developer Mode** on the device
+   (it restarts once). Development-signed apps do not launch without it, however
+   they are installed.
+3. For a USB install, connect and unlock the device, trust the Mac and let Xcode
+   finish preparing it. Over-the-air installs (step 5) don't need a cable, but the
+   device must be registered to your team once (Xcode does this when it is connected,
+   or add its UDID in the developer portal).
 
-If you see `Unsupported Factorio executable`, stop and provide your own matching
-installation. **Do not remove the hash check:** the binary patches are specific
-to this executable. Other game versions require a new analysis.
-This project does not modify the original app.
+## 3. First build in Xcode (registers capabilities)
 
-## 3. Set up the iPad and signing
-
-1. Connect the iPad to the Mac over USB, unlock it, and accept the trust prompt.
-   Xcode must recognize the device and finish preparing it.
-2. On the iPad, enable Developer Mode under
-   **Settings → Privacy & Security → Developer Mode** and confirm the requested
-   restart. If the option is missing, pair the device with Xcode first.
-3. Sign in with your own Apple Account under
-   **Xcode → Settings → Apple Accounts**.
-
-Apple documents these steps in
-[Enabling Developer Mode](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device)
-and [Running apps on devices](https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices).
+The app uses iCloud Documents and the increased-memory-limit and extended
+virtual addressing entitlements (`FactorioProbe.entitlements`). Xcode has to
+register these, and the iCloud container `iCloud.<your bundle ID>`, with Apple
+once. Do this first build in the Xcode window:
 
 ```sh
 open FactorioProbe.xcodeproj
 ```
 
-In Xcode, open the **FactorioProbe** target. Under **Signing & Capabilities**,
-enable **Automatically manage signing** and select your own **Team**.
-If necessary, enter your own unique **Bundle Identifier**, such as
-`com.yourname.factorioipad`. This identifier is also applied to the generated app.
-At the top, select the **FactorioProbe** scheme and your connected **physical iPad**.
+1. Target **FactorioProbe → Signing & Capabilities**: enable **Automatically
+   manage signing**, choose your **Team**, and set your own **Bundle Identifier**
+   (for example `com.yourname.factorio`).
+2. Choose the run destination **Any iOS Device (arm64)** (or your connected device).
+3. **Product → Build** (⌘B). The first build compiles SDL, adapts a copy of the game
+   executable and copies ~4 GB of game data; it takes several minutes.
 
-Xcode can also create a Personal Team. Check whether signing works with your own
-account configuration and how long its profile remains valid; no one else's
-profiles are supplied with this repository.
-[Apple: Signing workflow](https://help.apple.com/xcode/mac/current/en.lproj/dev60b6fbbc7.html)
+Using a free Personal Team? Remove the entitlements file from the target
+(Build Settings → Code Signing Entitlements). The game then keeps saves on the
+device and runs under the normal memory limit.
 
-## 4. Build and launch
+## 4. Later builds from Terminal
 
-In Xcode, choose **Product → Run** / **⌘R**. The first build downloads and compiles
-SDL, generates the import audit, adapts a copy of the original executable, and
-bundles the local base-game assets. This takes time and several GB of free disk
-space. Xcode then signs the app and libraries and installs them.
-
-The build intentionally uses a shell script phase: Xcode first compiles a small
-placeholder, which is then replaced by the locally generated game executable.
-Edit files in `probe/` directly; you do not need to add them separately to
-“Compile Sources.”
-
-The initial graphical startup took about 20–30 seconds on the tested device.
-Dismiss the Steam unavailable message with **Confirm**; Steam login and Steam
-features are unavailable. Close the changelog if it appears. Then start a
-tutorial or a base-game session from the main menu.
-
-Once installed, **Factorio Probe** can be opened directly on the iPad, and you can
-disconnect the USB cable. Normal play does not require the XCTest helper.
-Automatic crash-log uploading is disabled in the local build.
-
-## Alternative: Build and install from Terminal
-
-After setup, device pairing, and configuring your Xcode account, replace the
-example values below with your own. The team ID must identify your signing team;
-the bundle ID must match your intended app.
+Once the profile exists, Terminal builds work too:
 
 ```sh
 export FACTORIO_TEAM_ID="YOUR_TEAM_ID"
-export FACTORIO_BUNDLE_ID="com.yourname.factorioipad"
+export FACTORIO_BUNDLE_ID="com.yourname.factorio"
 
-xcodebuild \
-  -project FactorioProbe.xcodeproj \
-  -scheme FactorioProbe \
-  -configuration Debug \
-  -sdk iphoneos \
-  -destination 'generic/platform=iOS' \
+xcodebuild -project FactorioProbe.xcodeproj -scheme FactorioProbe \
+  -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' \
   -derivedDataPath build/Xcode \
-  DEVELOPMENT_TEAM="$FACTORIO_TEAM_ID" \
-  PRODUCT_BUNDLE_IDENTIFIER="$FACTORIO_BUNDLE_ID" \
+  DEVELOPMENT_TEAM="$FACTORIO_TEAM_ID" PRODUCT_BUNDLE_IDENTIFIER="$FACTORIO_BUNDLE_ID" \
   -allowProvisioningUpdates build
-```
 
-The installable product is generated at
-`build/Xcode/Build/Products/Debug-iphoneos/FactorioProbe.app`.
-**`build/iphoneos/FactorioProbe.app` is only ad hoc signed and cannot be installed
-directly on the iPad.**
-
-Verify the signature, game binary sections, and identifier:
-
-```sh
 .venv/bin/python tools/verify.py \
   --signed-app build/Xcode/Build/Products/Debug-iphoneos/FactorioProbe.app \
   --bundle-id "$FACTORIO_BUNDLE_ID"
 ```
 
-List devices and enter your iPad's identifier:
+The installable app is `build/Xcode/Build/Products/Debug-iphoneos/FactorioProbe.app`.
+(`build/iphoneos/FactorioProbe.app` is only ad hoc signed and cannot be installed.)
+If `xcodebuild` reports "No Accounts" while adding a new capability, build once
+more in the Xcode window.
+
+## 5. Install
+
+**USB / local network (Xcode can see the device):** run from Xcode (⌘R), or
 
 ```sh
 xcrun devicectl list devices
-export FACTORIO_DEVICE_ID="YOUR_IPAD_IDENTIFIER"
-
-xcrun devicectl device install app \
-  --device "$FACTORIO_DEVICE_ID" \
+export FACTORIO_DEVICE_ID="YOUR_DEVICE_IDENTIFIER"
+xcrun devicectl device install app --device "$FACTORIO_DEVICE_ID" \
   build/Xcode/Build/Products/Debug-iphoneos/FactorioProbe.app
-
-xcrun devicectl device process launch \
-  --device "$FACTORIO_DEVICE_ID" "$FACTORIO_BUNDLE_ID"
+xcrun devicectl device process launch --device "$FACTORIO_DEVICE_ID" "$FACTORIO_BUNDLE_ID"
 ```
 
-This installation replaces an existing app with the same identifier. Save your
-current game before updating. Keep the same bundle ID for future updates so that
-the same app and its existing data are updated.
+**Over the air (Wi-Fi or Tailscale, no cable):** iOS installs development-signed
+apps from an HTTPS link with a trusted certificate. With
+[Tailscale](https://tailscale.com) on the Mac and the device (HTTPS certificates
+enabled for the tailnet):
 
-## Touch controls and hardware input
+```sh
+# Forward HTTPS on the Mac's tailnet name to a local port (Tailscale app on macOS):
+/Applications/Tailscale.app/Contents/MacOS/Tailscale serve --bg --https=8443 http://127.0.0.1:8099
+
+# Package the signed app, write the install page, and serve it:
+.venv/bin/python tools/ota.py --url https://YOUR-MAC.YOUR-TAILNET.ts.net:8443
+```
+
+On the device, open `https://YOUR-MAC.YOUR-TAILNET.ts.net:8443/` in **Safari** and
+tap **Install**. The download is about 4.4 GB; keep the device awake and online
+until the icon finishes loading. Re-run `tools/ota.py` after each build; use
+`--no-package` to serve an existing package. Stop sharing with
+`Tailscale serve --https=8443 off`. Only devices on your tailnet can reach it.
+
+An install with the same bundle ID replaces the app and keeps its data.
+
+## 6. First launch
+
+Startup takes 30–90 seconds while sprites load and compress. Dismiss the Steam
+message with **Confirm** (Steam features are unavailable) and close the changelog
+if it appears.
+
+## Controls
+
+### Touch
 
 | Control | Function |
 |---|---|
 | Stick at the bottom left | WASD movement, including diagonals |
-| Inventory / Rotate / Clear / pick | E / R / Q: inventory, rotate, clear cursor or pick an entity with the pipette |
-| Map / Research / Tab | M / T / Tab; Tab also acknowledges the corresponding tutorial prompt |
+| Inventory / Rotate / Clear / pick | E / R / Q |
+| Map / Research / Tab | M / T / Tab |
 | Pick up / Shoot / Menu | F / Space / Escape |
-| + / − / Enter | Zoom through mouse-wheel events / confirm |
-| Shift / Ctrl / Alt | Toggle modifiers on; tap again to release |
-| Left click / Middle click / Right click | Grouped on the bottom row: left, middle, and right mouse buttons |
-| Keyboard | Additional on-screen keyboard with letters, numbers, and special keys |
-| Hide controls / Show controls | Hide or show the on-screen controls |
+| + / − / Enter | Zoom (mouse wheel) / confirm |
+| Shift / Ctrl / Alt | Toggle modifiers; tap again to release |
+| Left / Middle / Right click | Mouse buttons at the cursor |
+| Keyboard | Full on-screen keyboard |
+| Hide controls / Show controls | Hide the overlay (for controllers or a hardware keyboard and mouse) |
 
-The mode button at the top cycles through:
+The mode button cycles through:
 
-- **Tap:** Touching the screen clicks directly. Use this for normal menu interaction.
-- **Mine:** Holding a finger on a tree or ore acts as holding the right mouse
-  button. Switch back to Tap for menus.
-- **Cursor:** Touch positions a visible white arrow without clicking. Then press
-  one of the three mouse buttons. The arrow tip marks the click position. To drag,
-  hold a mouse button and slide a second finger across the game area. Building
-  actions involving multiple fingers still need further device testing.
+- **Tap**: a touch moves the cursor there and left-clicks. Use it for menus and building.
+- **Mine**: holding a finger acts as holding the right mouse button (mining). Switch back to Tap for menus.
+- **Cursor**: a touch only moves the white arrow; then press a click button. To drag,
+  hold a click button and slide another finger.
 
-Left click is used for actions such as selecting and placing; Right click for
-mining and other inventory actions; Middle click for actions such as setting
-inventory filters. The exact effect depends on the game context and key bindings.
-Separate mouse buttons are not needed for ordinary tapping.
+### Game controllers
 
-Connect an external keyboard and mouse directly to the iPad and select
-**Hide controls**. SDL includes hardware keyboard, mouse movement, mouse button,
-and scrolling support, but the complete hardware workflow remains untested.
-Controllers are currently disabled.
+Pair the controller in iOS Settings → Bluetooth, then in Factorio open
+**Settings → Controls → Input method** and choose **Controller**. While the input
+method is *keyboard and mouse*, the game ignores almost all controller buttons
+(only Start/Options opens the menu). Tap **Hide controls** so the touch overlay is
+out of the way. Switch the input method back to use touch again.
 
-## Saves, updates, and renewing signing
+## Saves and iCloud
 
-Saves are stored inside the iPad app at `Documents/Factorio/user/saves`, and the
-configuration is stored at `Documents/Factorio/config.ini`. After an update,
-container-dependent data paths are adjusted at startup.
+When iCloud Drive is available, saves are stored in the app's iCloud container and
+appear in **Files → iCloud Drive → Factorio → Saves** (the folder can take a minute
+to show up after the first launch). On the first launch, existing on-device saves
+are moved there; a save whose name already exists in iCloud is kept in
+`Documents/Factorio/user/saves-local-<timestamp>` instead of being overwritten.
+Saves from other devices that are not downloaded yet are fetched at launch and may
+appear on the next launch. Without iCloud, saves stay in
+`Documents/Factorio/user/saves`.
 
-Using your device and bundle IDs set above, you can back up saves to the Mac
-before an update. Choose a new destination folder for each backup:
+The app's `Documents` folder (configuration, logs, any local saves) is also visible
+in the Files app under **On My iPhone → Factorio Probe**. Configuration is
+`Documents/Factorio/config.ini`.
+
+Development profiles expire; rebuild and reinstall with the same bundle ID to
+renew without losing data. Uninstalling deletes local (non-iCloud) data.
+
+## Graphics and memory
+
+Uncompressed texture atlases for 2.1 with Space Age exceed an iPhone's memory, and
+iOS terminates the app during sprite loading. New configurations use
+`texture-compression-level=low-quality` and `high-quality-animations=false`, and a
+configuration still at the old `none` is switched to `low-quality` at launch. You
+can raise quality in the game's graphics settings; if loading then stops without
+an error, iOS ran out of memory.
+
+## Remote logs (optional)
+
+For devices without a cable, a build can send its logs to the Mac:
 
 ```sh
-xcrun devicectl device copy from \
-  --device "$FACTORIO_DEVICE_ID" \
-  --domain-type appDataContainer \
-  --domain-identifier "$FACTORIO_BUNDLE_ID" \
-  --source Documents/Factorio/user/saves \
-  --destination build/save-backup-01
+export FACTORIO_LOG_UPLOAD_URL=https://YOUR-MAC.YOUR-TAILNET.ts.net:8443/upload
+# then build as in step 4 and serve with tools/ota.py
 ```
 
-Signing validity depends on your own development profile. When it expires,
-rebuild and reinstall using your own team. Do not delete the app for
-troubleshooting before backing up saves: uninstalling removes its local data.
-A Steam game update may cause the next build to fail the hash check; an already
-installed iPad app contains its own copy of the game assets.
+The app then posts the previous run's output (`probe-stderr.log`,
+`factorio-current.log`) at launch and the current session's output whenever it
+goes to the background. `tools/ota.py` stores them in `build/ota/logs/`. Builds
+without the variable send nothing. Logs contain paths and device details.
 
 ## Troubleshooting
 
 | Problem | Next step |
 |---|---|
-| Original hash does not match | Provide your own exact supported game version; do not bypass the version check |
-| `.venv/bin/python` is missing | Run `python3 tools/setup.py` in the repository |
-| `cmake` is missing only in Xcode | Rerun setup in Terminal; it saves the absolute CMake path locally |
-| Download or SDL hash check fails | Check the connection; remove only `build/vendor/SDL-2.30.9.tar.gz` and rebuild; keep hash verification enabled |
-| `Signing requires a development team` | Select your team, automatic signing, and your own bundle ID in Signing & Capabilities |
-| iPad is unavailable | Check that it is unlocked, USB trust is granted, Developer Mode is enabled, and Xcode has finished preparing it |
-| App is reported as untrusted | First check the signature with `codesign --verify --deep --strict`; use fresh DerivedData for a broken build; if the signature is valid, follow the specific Xcode/iPad prompt |
-| Menus respond incorrectly | Switch to Tap; temporarily use Hide controls if buttons are obscured |
-| Simulator fails on BC3 / pixel format 134 | Known graphics limitation; test on a supported physical iPad |
-| `FACTORIO_PROBE_UNIMPLEMENTED` / crash | An unimplemented platform call was reached; save the log. The port does not cover every macOS function |
+| Original hash does not match | Provide the exact supported game version; do not bypass the check |
+| `.venv/bin/python` is missing | Run `python3 tools/setup.py` |
+| `cmake` is missing only in Xcode | Rerun setup in Terminal; it saves the absolute CMake path |
+| Download or SDL hash check fails | Check the connection; remove only `build/vendor/SDL3-3.4.18.tar.gz` and rebuild |
+| `No Accounts` / profile lacks a capability | Sign in under Xcode → Settings → Accounts and build once in the Xcode window |
+| App letterboxed or small on a new screen size | Build with iOS SDK 27.1+; `xcrun vtool -show-build …/FactorioProbe` must show that SDK |
+| App closes while loading sprites, no error | Out of memory: keep texture compression on; check the memory entitlement is signed in |
+| Controller connected but ignored | Set Settings → Controls → Input method → Controller |
+| Over-the-air install fails | Developer Mode on, device in the profile, HTTPS certificate trusted, ~9 GB free |
+| Device "unavailable" in Xcode | Unlock it, trust the Mac, enable Developer Mode, let Xcode finish preparing it |
+| `FACTORIO_PROBE_UNIMPLEMENTED` / crash | An unimplemented macOS call was reached; the log names it. Fallbacks live in `probe/PlatformFallbacks.m` |
 
-Build details are available in Xcode's build log and locally in
-`reports/sdl-configure-iphoneos.log` and `reports/sdl-build-iphoneos.log`.
-Copy the current game log with:
+Build logs: Xcode's build log and `reports/sdl-*-iphoneos.log`. Copy the game log
+over USB with:
 
 ```sh
-xcrun devicectl device copy from \
-  --device "$FACTORIO_DEVICE_ID" \
-  --domain-type appDataContainer \
-  --domain-identifier "$FACTORIO_BUNDLE_ID" \
-  --source Documents/Factorio/user/factorio-current.log \
-  --destination reports/ipad-current.log
+xcrun devicectl device copy from --device "$FACTORIO_DEVICE_ID" \
+  --domain-type appDataContainer --domain-identifier "$FACTORIO_BUNDLE_ID" \
+  --source Documents/Factorio/user/factorio-current.log --destination reports/device-current.log
 ```
 
-Logs contain local paths and device details. Review relevant excerpts before
-sharing them. More diagnostic commands: [Development and testing](docs/DEVELOPMENT.md).
+More: [Architecture and limitations](docs/ARCHITECTURE.md),
+[Development and testing](docs/DEVELOPMENT.md).
 
-## What belongs in the GitHub repository?
+## What belongs in the repository?
 
-Upload this folder's contents, including `.gitignore`. Files under `probe/`,
-`tools/`, `tests/`, and `docs/`, together with the shared Xcode projects, are the
-required sources. A build does not generate any additional files that need to be
-committed for another user.
-
-`build/`, `reports/`, `.venv/`, `.local-config.json`, signed apps, game archives,
-certificates, and Xcode user settings are excluded. Do not upload these manually
-through GitHub's web interface either: `.gitignore` does not protect against
-explicitly selecting files there. The other person runs their own setup with
-their own game installation and signing configuration.
+Sources under `probe/`, `tools/`, `tests/`, `docs/`, the Xcode projects,
+`FactorioProbe.entitlements` and `.gitignore`. `build/`, `reports/`, `.venv/`,
+`.local-config.json`, signed apps, `.ipa` files, game data, certificates and
+profiles are excluded; do not add them manually. Everyone builds from their own
+game installation and signing team.
 
 Porting code and documentation: [MIT License](LICENSE).
-Factorio, SDL, and other components: [Scope and notices](THIRD_PARTY_NOTICES.md).
+Factorio, SDL and other components: [Scope and notices](THIRD_PARTY_NOTICES.md).

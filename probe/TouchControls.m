@@ -1,5 +1,5 @@
 #import <UIKit/UIKit.h>
-#include "SDL.h"
+#include <SDL3/SDL.h>
 
 extern void FPIKeyboard(int scan,int down);
 extern void FPIMouseButton(int button,int down);
@@ -21,9 +21,9 @@ extern int FPIGetPointer(float *x,float *y);
     if (self.inputHeld==down) return;
     self.inputHeld=down;
     if (self.scan) FPIKeyboard(self.scan,down);
-    if (down && self.text && !(SDL_GetModState()&(KMOD_CTRL|KMOD_ALT|KMOD_GUI))) {
-        BOOL shift=(SDL_GetModState()&KMOD_SHIFT)!=0;
-        BOOL caps=(SDL_GetModState()&KMOD_CAPS)!=0;
+    if (down && self.text && !(SDL_GetModState()&(SDL_KMOD_CTRL|SDL_KMOD_ALT|SDL_KMOD_GUI))) {
+        BOOL shift=(SDL_GetModState()&SDL_KMOD_SHIFT)!=0;
+        BOOL caps=(SDL_GetModState()&SDL_KMOD_CAPS)!=0;
         NSString *text=(shift!=caps) ? self.text.uppercaseString : self.text;
         if (shift && self.text.length==1) {
             NSString *plain=@"`1234567890-=[]\\;',./";
@@ -76,6 +76,7 @@ extern int FPIGetPointer(float *x,float *y);
 @interface FPPointerSurface : UIView
 @property(nonatomic) int mode;
 @property(nonatomic) BOOL mining;
+@property(nonatomic) BOOL tapping;
 @property(nonatomic) CGPoint cursorPoint;
 @property(nonatomic,strong) CADisplayLink *cursorUpdates;
 - (void)reset;
@@ -129,10 +130,16 @@ extern int FPIGetPointer(float *x,float *y);
 }
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [self move:touches.anyObject];
+    // Tap sends a real left click: the game ignores SDL's touch-synthesized mouse events.
+    if (self.mode==0) { self.tapping=YES; FPIMouseButton(SDL_BUTTON_LEFT,YES); }
     if (self.mode==1) { self.mining=YES; FPIMouseButton(SDL_BUTTON_RIGHT,YES); }
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self move:touches.anyObject]; }
-- (void)reset { if (self.mining) FPIMouseButton(SDL_BUTTON_RIGHT,NO);self.mining=NO; }
+- (void)reset {
+    if (self.mining) FPIMouseButton(SDL_BUTTON_RIGHT,NO);
+    if (self.tapping) FPIMouseButton(SDL_BUTTON_LEFT,NO);
+    self.mining=NO; self.tapping=NO;
+}
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self reset]; }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [self reset]; }
 @end
@@ -173,7 +180,7 @@ extern int FPIGetPointer(float *x,float *y);
         self.buttons=[NSMutableArray new]; self.expanded=YES;
         self.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         self.pointerSurface=[[FPPointerSurface alloc] initWithFrame:self.bounds];
-        self.pointerSurface.hidden=YES; [self addSubview:self.pointerSurface];
+        [self addSubview:self.pointerSurface];
         self.joystick=[[FPJoystick alloc] initWithFrame:CGRectMake(0,0,150,150)];
         [self addSubview:self.joystick];
         [self button:@"Inventory" scan:SDL_SCANCODE_E];
@@ -233,7 +240,6 @@ extern int FPIGetPointer(float *x,float *y);
 - (void)cycleMode {
     [self releaseInputs];
     self.pointerSurface.mode=(self.pointerSurface.mode+1)%3;
-    self.pointerSurface.hidden=self.pointerSurface.mode==0;
     [self.pointerSurface refreshCursor]; [self.pointerSurface setNeedsDisplay];
     [self.modeButton setTitle:@[@"Tap ▸",@"Mine ▸",@"Cursor ▸"][self.pointerSurface.mode] forState:UIControlStateNormal];
     self.modeHint.text=self.pointerSurface.mode==1
@@ -284,7 +290,7 @@ extern int FPIGetPointer(float *x,float *y);
     self.joystick.hidden=!self.expanded;
     self.modeButton.hidden=!self.expanded;self.keyboardToggle.hidden=!self.expanded;
     self.keyboard.hidden=YES;
-    self.pointerSurface.hidden=!self.expanded || self.pointerSurface.mode==0;
+    self.pointerSurface.hidden=!self.expanded;
     self.modeHint.hidden=!self.expanded || self.pointerSurface.mode==0;
     [self.toggle setTitle:self.expanded ? @"Hide controls" : @"Show controls" forState:UIControlStateNormal];
 }

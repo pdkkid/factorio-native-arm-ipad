@@ -102,11 +102,13 @@ def inject_entry(path, sdl_path=None, simulator_metal=False):
         # This block reaches into the macOS SDL_VideoDisplay::driverdata solely
         # to append a CGDirectDisplayID to a log message. UIKit has different
         # driverdata. Preserve the display name, bounds, pixel format and Hz log.
-        log = next(s for s in m.symbols() if s['name']=='__ZN9SDLWindow18logDisplayAdaptersEv')
-        at = log['address']-base+424
-        assert struct.unpack_from('<I',data,at)[0] == 0xaa1403e0
-        struct.pack_into('<I',data,at,0x14000000|(((-152)>>2)&0x3ffffff))
-        platform_patches.append(dict(name='skip macOS display-ID log suffix',offset=at,original_bytes='e00314aa'))
+        # 2.1 (SDL3) replaced it with SDLWindow::logDisplays, which only uses public SDL calls.
+        log = next((s for s in m.symbols() if s['name']=='__ZN9SDLWindow18logDisplayAdaptersEv'), None)
+        if log:
+            at = log['address']-base+424
+            assert struct.unpack_from('<I',data,at)[0] == 0xaa1403e0
+            struct.pack_into('<I',data,at,0x14000000|(((-152)>>2)&0x3ffffff))
+            platform_patches.append(dict(name='skip macOS display-ID log suffix',offset=at,original_bytes='e00314aa'))
         if simulator_metal:
             # Simulator reports neither Mac1 nor Apple7. This opt-in diagnostic
             # lets the real renderer expose its actual missing capabilities.
